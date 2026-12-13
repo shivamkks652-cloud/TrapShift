@@ -26,7 +26,13 @@ let initialized = false;
 let canRequestAds = false;
 let rewardInFlight = false;
 
-export async function initAds(): Promise<void> {
+let initPromise: Promise<void> | null = null;
+export function initAds(): Promise<void> {
+  if (!initPromise) initPromise = doInit();
+  return initPromise;
+}
+
+async function doInit(): Promise<void> {
   if (!native || initialized) return;
   try {
     const { AdMob, AdmobConsentStatus } = await import("@capacitor-community/admob");
@@ -48,6 +54,7 @@ function usable(): boolean {
 }
 
 export async function showMenuBanner(): Promise<void> {
+  await initAds();
   if (!usable()) return;
   try {
     const { AdMob, BannerAdPosition, BannerAdSize } = await import("@capacitor-community/admob");
@@ -83,15 +90,17 @@ export async function showRewardedContinue(): Promise<boolean> {
       await new Promise((r) => setTimeout(r, 1200));
       return true;
     }
+    await initAds();
     if (!usable()) return false;
     const { AdMob, RewardAdPluginEvents } = await import("@capacitor-community/admob");
     return await new Promise<boolean>(async (resolve) => {
       let settled = false;
-      const done = (v: boolean) => { if (!settled) { settled = true; resolve(v); } };
+      let cleanup = () => {};
+      const done = (v: boolean) => { if (!settled) { settled = true; cleanup(); resolve(v); } };
       const rewarded = await AdMob.addListener(RewardAdPluginEvents.Rewarded, () => done(true));
       const failed = await AdMob.addListener(RewardAdPluginEvents.FailedToShow, () => done(false));
       const dismissed = await AdMob.addListener(RewardAdPluginEvents.Dismissed, () => done(false));
-      const cleanup = () => { void rewarded.remove(); void failed.remove(); void dismissed.remove(); };
+      cleanup = () => { void rewarded.remove(); void failed.remove(); void dismissed.remove(); };
       try {
         await AdMob.prepareRewardVideoAd({ adId: AdConfig.rewardedAdId, isTesting: AdConfig.isTesting });
         await AdMob.showRewardVideoAd();
@@ -99,7 +108,6 @@ export async function showRewardedContinue(): Promise<boolean> {
         console.warn("[ads] rewarded failed:", e);
         done(false);
       }
-      setTimeout(cleanup, 500);
     });
   } finally {
     rewardInFlight = false;
@@ -110,6 +118,7 @@ export async function showRewardedContinue(): Promise<boolean> {
 // "Watch Ad & Continue" button visibility). Always true on web (simulated).
 export async function isRewardedAdAvailable(): Promise<boolean> {
   if (!native) return true;
+  await initAds();
   return usable();
 }
 
